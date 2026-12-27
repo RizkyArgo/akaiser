@@ -141,21 +141,13 @@ jobs:
 
         	private static void use(Activity a, String code)
         	{
-        		if(code.length() != 8)
-        		{
-        			Toast.makeText(a, "Kode harus 8 karakter, terbaca: " + code, Toast.LENGTH_LONG).show();
-        			return;
-        		}
+        		if(!cards(a).getAll().containsValue(code)) cards(a).edit().putString(code, code).apply();
         		send(a, code);
-        		ask(a, "Simpan kartu ini? Isi nama", name -> {
-        			if(!name.isEmpty()) cards(a).edit().putString(name, code).apply();
-        		});
         	}
 
         	private static void send(Activity a, String code)
         	{
         		new Thread(() -> {
-        			String message = "Kartu dikirim";
         			try(Socket socket = new Socket("127.0.0.1", 9876))
         			{
         				String request = "POST /sys147/barcode HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: "
@@ -167,10 +159,8 @@ jobs:
         			}
         			catch(IOException e)
         			{
-        				message = "Gagal kirim kartu: " + e.getMessage();
+        				android.util.Log.e("CardScanner", "Gagal kirim kartu", e);
         			}
-        			String text = message;
-        			a.runOnUiThread(() -> Toast.makeText(a, text, Toast.LENGTH_SHORT).show());
         		}).start();
         	}
         }
@@ -199,6 +189,128 @@ jobs:
         # Jangan jalankan emulator sebelum layar siap (penyebab force close)
         edit('Source/ui_shared/ArcadeUtils.cpp', '#ifndef DEBUGGER_INCLUDED\n\tvirtualMachine->Resume();',
              '#if !defined(DEBUGGER_INCLUDED) && !defined(__ANDROID__)\n\tvirtualMachine->Resume();')
+
+        # Tampilan khusus Animal Kaiser
+        import re
+        s = pathlib.Path('build_android/src/main/res/values/donottranslate.xml')
+        s.write_bytes(re.sub(rb'(<string name="app_name"[^>]*>)[^<]*<', rb'\1Animal Kaiser<', s.read_bytes()))
+
+        M = J+'MainActivity.java'
+        edit(M, '			VirtualMachineManager.launchGame(this, arcadeDef.getAbsolutePath(), null);\n		}',
+        '''			VirtualMachineManager.launchGame(this, arcadeDef.getAbsolutePath(), this::finish);
+        			return;
+        		}
+        		if(!Intent.ACTION_VIEW.equals(intent.getAction()))
+        		{
+        			new AlertDialog.Builder(this).setTitle("Animal Kaiser")
+        					.setMessage("File game belum ada. Letakkan di:\\n" + arcadeDef.getParent())
+        					.setPositiveButton("Tutup", (d, w) -> finish())
+        					.setOnCancelListener(d -> finish())
+        					.show();
+        			return;
+        		}''')
+
+        edit(E, '		addContentView(cardButton, params);\n', '''		addContentView(cardButton, params);
+
+        		android.widget.FrameLayout pad = new android.widget.FrameLayout(this);
+        		int left = Gravity.BOTTOM | Gravity.LEFT, right = Gravity.BOTTOM | Gravity.RIGHT;
+        		addKey(pad, "\\u25C0", InputManagerConstants.BUTTON_LEFT, left, 16, 40);
+        		addKey(pad, "\\u25B6", InputManagerConstants.BUTTON_RIGHT, left, 144, 40);
+        		addKey(pad, "\\u25B2", InputManagerConstants.BUTTON_UP, left, 80, 104);
+        		addKey(pad, "\\u25BC", InputManagerConstants.BUTTON_DOWN, left, 80, 8);
+        		addKey(pad, "OK", InputManagerConstants.BUTTON_CROSS, right, 24, 40);
+        		addKey(pad, "TEST", InputManagerConstants.BUTTON_L1, Gravity.TOP | Gravity.LEFT, 8, 8);
+        		addContentView(pad, new android.widget.FrameLayout.LayoutParams(
+        				ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ''')
+
+        edit(E, '	@Override\n	public void onAttachedToWindow()', '''	private void addKey(android.widget.FrameLayout parent, String text, int code, int gravity, int x, int y)
+        	{
+        		float dp = getResources().getDisplayMetrics().density;
+        		Button key = new Button(this);
+        		key.setText(text);
+        		key.setAlpha(0.5f);
+        		key.setFocusable(false);
+        		key.setOnTouchListener((v, event) -> {
+        			int action = event.getActionMasked();
+        			if(action == MotionEvent.ACTION_DOWN) InputManager.setButtonState(code, true);
+        			if(action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) InputManager.setButtonState(code, false);
+        			return true;
+        		});
+        		android.widget.FrameLayout.LayoutParams p = new android.widget.FrameLayout.LayoutParams((int)(64 * dp), (int)(64 * dp), gravity);
+        		p.setMargins((int)(x * dp), (int)(y * dp), (int)(x * dp), (int)(y * dp));
+        		parent.addView(key, p);
+        	}
+
+        	@Override
+        	public void onAttachedToWindow()''')
+
+        edit(E, 'virtualPadView.setVisibility(SettingsManager.getPreferenceBoolean(PREF_EMU_GENERAL_SHOWVIRTUALPAD) ? View.VISIBLE : View.GONE);',
+             'virtualPadView.setVisibility(View.GONE);')
+
+        # Pilihan versi Evolution 1-8 (semua memakai data game yang sama)
+        import shutil
+        assets = pathlib.Path('build_android/src/main/assets')
+        assets.mkdir(parents=True, exist_ok=True)
+        for f in pathlib.Path('arcadedefs').glob('akaievo*.arcadedef'):
+            shutil.copy(f, assets / f.name)
+        edit('Source/ui_shared/ArcadeUtils.cpp', 'auto parentDefPath = arcadeDefsPath / (def.parent + ".arcadedef");',
+             'auto parentDefPath = (arcadeDefsPath / arcadeDefFilename).parent_path() / (def.parent + ".arcadedef");')
+
+        p = pathlib.Path(M)
+        s = p.read_bytes().decode()
+        nl = '\r\n' if '\r\n' in s else '\n'
+        s = s.replace('\r\n', '\n')
+        a = s.index('		java.io.File arcadeDef = ')
+        b = s.index('		if(intent.getAction() != null && intent.getAction().equals(Intent.ACTION_VIEW))', a)
+        s = s[:a] + '''		if(!Intent.ACTION_VIEW.equals(intent.getAction()))
+        		{
+        			chooseVersion();
+        			return;
+        		}
+        ''' + s[b:]
+        a = s.index('	@Override\n	public void onRequestPermissionsResult')
+        s = s[:a] + '''	private void chooseVersion()
+        	{
+        		java.io.File dir = new java.io.File(getExternalFilesDir(null), "arcaderoms");
+        		java.io.File nand = new java.io.File(dir, "akaievo/kp012b_k9k8g08u0b.ic31");
+        		if(!nand.exists())
+        		{
+        			new AlertDialog.Builder(this).setTitle("Animal Kaiser")
+        					.setMessage("File game belum ada:\\n" + nand.getPath())
+        					.setPositiveButton("Tutup", (d, w) -> finish())
+        					.setOnCancelListener(d -> finish())
+        					.show();
+        			return;
+        		}
+        		String[] names = new String[8];
+        		java.io.File[] defs = new java.io.File[8];
+        		for(int i = 0; i < 8; i++)
+        		{
+        			String file = "akaievo" + (i == 0 ? "" : String.valueOf(i + 1)) + ".arcadedef";
+        			names[i] = "Animal Kaiser Evolution " + (i + 1);
+        			defs[i] = new java.io.File(dir, file);
+        			if(defs[i].exists()) continue;
+        			try(java.io.InputStream in = getAssets().open(file);
+        				java.io.OutputStream out = new java.io.FileOutputStream(defs[i]))
+        			{
+        				byte[] buffer = new byte[4096];
+        				int size;
+        				while((size = in.read(buffer)) > 0) out.write(buffer, 0, size);
+        			}
+        			catch(java.io.IOException e)
+        			{
+        				android.util.Log.e(Constants.TAG, "Gagal menyalin " + file, e);
+        			}
+        		}
+        		new AlertDialog.Builder(this).setTitle("Pilih versi")
+        				.setItems(names, (d, i) -> VirtualMachineManager.launchGame(this, defs[i].getAbsolutePath(), this::finish))
+        				.setOnCancelListener(d -> finish())
+        				.show();
+        	}
+
+        ''' + s[a:]
+        p.write_bytes(s.replace('\n', nl).encode())
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
