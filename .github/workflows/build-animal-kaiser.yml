@@ -1,0 +1,83 @@
+name: Build Animal Kaiser APK
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - name: Ambil kode Play!
+      run: |
+        git clone https://github.com/jpd002/Play-.git play
+        cd play
+        git checkout fcca0c4ad8dc6cbc4f182194a067247a9c564f7c
+        git submodule update --init --recursive
+    - name: Tambah mode arcade
+      working-directory: play
+      run: |
+        cat > patch.py <<'PY'
+        import pathlib
+        def edit(path, old, new):
+            p = pathlib.Path(path)
+            s = p.read_bytes().decode()
+            nl = '\r\n' if '\r\n' in s else '\n'
+            s = s.replace('\r\n', '\n')
+            assert s.count(old) == 1, (path, old)
+            p.write_bytes(s.replace(old, new).replace('\n', nl).encode())
+
+        cpp = 'Source/ui_android/NativeInterop.cpp'
+        J = 'Source/ui_android/java/com/virtualapplications/play/'
+        edit(cpp, '#include "ui_shared/StatsManager.h"\n',
+             '#include "ui_shared/StatsManager.h"\n#include "ui_shared/ArcadeUtils.h"\n')
+        boot = 'extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootDiskImage('
+        edit(cpp, boot, '''extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootArcade(JNIEnv* env, jobject obj, jstring defPathString)
+        {
+        	assert(g_virtualMachine != nullptr);
+        	try
+        	{
+        		fs::path defPath = GetStringFromJstring(env, defPathString);
+        		CAppConfig::GetInstance().SetPreferencePath(PREF_PS2_ARCADEROMS_DIRECTORY, defPath.parent_path());
+        		CAppConfig::GetInstance().SetPreferenceBoolean(PREF_PS2_ARCADE_IO_SERVER_ENABLED, true);
+        		ResetVirtualMachine();
+        		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);
+        	}
+        	catch(const std::exception& exception)
+        	{
+        		jclass exceptionClass = env->FindClass("java/lang/Exception");
+        		env->ThrowNew(exceptionClass, exception.what());
+        	}
+        }
+
+        ''' + boot)
+        edit(J+'NativeInterop.java', 'public static native void bootDiskImage(String selectedFilePath);',
+             'public static native void bootDiskImage(String selectedFilePath);\n\n\tpublic static native void bootArcade(String defPath);')
+        edit(J+'VirtualMachineManager.java', 'if(BootablesInterop.IsBootableExecutablePath(_bootablePath))',
+             'if(_bootablePath.endsWith(".arcadedef"))\n\t\t\t\t{\n\t\t\t\t\tNativeInterop.bootArcade(_bootablePath);\n\t\t\t\t}\n\t\t\t\telse if(BootablesInterop.IsBootableExecutablePath(_bootablePath))')
+        edit(J+'MainActivity.java', '''		Intent intent = getIntent();
+        		if(intent.getAction() != null && intent.getAction().equals(Intent.ACTION_VIEW))''',
+        '''		Intent intent = getIntent();
+        		java.io.File arcadeDef = new java.io.File(getExternalFilesDir(null), "arcaderoms/akaievo.arcadedef");
+        		if(arcadeDef.exists() && !Intent.ACTION_VIEW.equals(intent.getAction()))
+        		{
+        			VirtualMachineManager.launchGame(this, arcadeDef.getAbsolutePath(), null);
+        		}
+        		if(intent.getAction() != null && intent.getAction().equals(Intent.ACTION_VIEW))''')
+        PY
+        python3 patch.py
+    - name: Pasang NDK dan CMake
+      run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.2.9519653" "cmake;3.31.1"
+    - name: Build APK
+      working-directory: play/build_android
+      run: |
+        ./gradlew
+        ./gradlew assembleRelease
+    - name: Tanda tangani APK
+      run: |
+        keytool -genkeypair -keystore k.jks -alias k -keyalg RSA -validity 3650 -storepass android -keypass android -dname CN=me
+        $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks k.jks --ks-pass pass:android --out Play-AnimalKaiser.apk play/build_android/build/outputs/apk/release/Play-release-unsigned.apk
+    - uses: actions/upload-artifact@v4
+      with:
+        name: Play-AnimalKaiser
+        path: Play-AnimalKaiser.apk
