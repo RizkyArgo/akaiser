@@ -387,6 +387,105 @@ jobs:
             i = s.index('	private static final int PICK_GAME')
             s = s[:i] + '	@Override\n	protected void onActivityResult(int requestCode, int resultCode, Intent data)\n	{\n' + branch + '		super.onActivityResult(requestCode, resultCode, data);\n	}\n\n' + s[i:]
         p.write_bytes(s.replace('\n', nl).encode())
+
+        # Input pemain 2
+        edit('Source/PH_Generic.h', 'void SetAxisState(uint32, float);\n', 'void SetAxisState(uint32, float);\n\tvoid SetPad2ButtonState(uint32, bool);\n')
+        edit('Source/PH_Generic.h', 'bool m_buttonStates[PS2::CControllerInfo::MAX_BUTTONS];', 'bool m_buttonStates[PS2::CControllerInfo::MAX_BUTTONS];\n\tbool m_pad2States[PS2::CControllerInfo::MAX_BUTTONS] = {};')
+        edit('Source/PH_Generic.cpp', '	for(auto& interface : m_interfaces)\n	{\n',
+        '''	for(auto& interface : m_interfaces)
+        	{
+        		interface->SetButtonState(1, PS2::CControllerInfo::DPAD_LEFT, m_pad2States[PS2::CControllerInfo::DPAD_LEFT], ram);
+        		interface->SetButtonState(1, PS2::CControllerInfo::DPAD_RIGHT, m_pad2States[PS2::CControllerInfo::DPAD_RIGHT], ram);
+        ''')
+        edit('Source/PH_Generic.cpp', 'void CPH_Generic::SetAxisState(uint32 buttonId, float value)',
+        '''void CPH_Generic::SetPad2ButtonState(uint32 buttonId, bool pressed)
+        {
+        	assert(buttonId < PS2::CControllerInfo::MAX_BUTTONS);
+        	m_pad2States[buttonId] = pressed;
+        }
+
+        void CPH_Generic::SetAxisState(uint32 buttonId, float value)''')
+        edit('Source/ui_android/InputManager.cpp', 'static_cast<CPH_Generic*>(padHandler)->SetButtonState(buttonId, pressed);',
+        '''auto handler = static_cast<CPH_Generic*>(padHandler);
+        		if(buttonId >= 100)
+        			handler->SetPad2ButtonState(buttonId - 100, pressed);
+        		else
+        			handler->SetButtonState(buttonId, pressed);''')
+
+        # Tombol seperti mesin arcade
+        p = pathlib.Path(E)
+        s = p.read_bytes().decode()
+        nl = '\r\n' if '\r\n' in s else '\n'
+        s = s.replace('\r\n', '\n')
+        a = s.index('		int left = Gravity.BOTTOM | Gravity.LEFT')
+        b = s.index('		addContentView(pad, ', a)
+        s = s[:a] + '''		int left = Gravity.BOTTOM | Gravity.LEFT, right = Gravity.BOTTOM | Gravity.RIGHT;
+        		int green = 0xFF1FA64A, yellow = 0xFFE0B000;
+        		round(addKey(pad, "P1 \\u25C0", InputManagerConstants.BUTTON_LEFT, left, 16, 24), green);
+        		round(addKey(pad, "P1 \\u25B6", InputManagerConstants.BUTTON_RIGHT, left, 104, 24), yellow);
+        		round(addKey(pad, "P2 \\u25C0", 100 + InputManagerConstants.BUTTON_LEFT, right, 104, 24), yellow);
+        		round(addKey(pad, "P2 \\u25B6", 100 + InputManagerConstants.BUTTON_RIGHT, right, 16, 24), green);
+        		addKey(pad, "TEST", InputManagerConstants.BUTTON_L1, Gravity.TOP | Gravity.LEFT, 8, 8);
+        		Button[] service = {
+        				addKey(pad, "\\u25B2", InputManagerConstants.BUTTON_UP, Gravity.TOP | Gravity.RIGHT, 8, 8),
+        				addKey(pad, "\\u25BC", InputManagerConstants.BUTTON_DOWN, Gravity.TOP | Gravity.RIGHT, 8, 80),
+        				addKey(pad, "OK", InputManagerConstants.BUTTON_CROSS, Gravity.TOP | Gravity.RIGHT, 8, 152)};
+        		for(Button key : service) key.setVisibility(View.GONE);
+        		Button menu = new Button(this);
+        		menu.setText("MENU");
+        		menu.setAlpha(0.5f);
+        		menu.setFocusable(false);
+        		menu.setOnClickListener(v -> {
+        			int state = service[0].getVisibility() == View.GONE ? View.VISIBLE : View.GONE;
+        			for(Button key : service) key.setVisibility(state);
+        		});
+        		float scale = getResources().getDisplayMetrics().density;
+        		android.widget.FrameLayout.LayoutParams menuParams = new android.widget.FrameLayout.LayoutParams(
+        				(int)(64 * scale), (int)(64 * scale), Gravity.TOP | Gravity.LEFT);
+        		menuParams.setMargins((int)(8 * scale), (int)(80 * scale), 0, 0);
+        		pad.addView(menu, menuParams);
+        ''' + s[b:]
+        s = s.replace('private void addKey(', 'private Button addKey(').replace('parent.addView(key, p);\n', 'parent.addView(key, p);\n		return key;\n')
+        s = s.replace('	private Button addKey(', '''	private void round(Button key, int color)
+        	{
+        		android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+        		shape.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        		shape.setColor(color);
+        		key.setBackground(shape);
+        		key.setTextColor(0xFFFFFFFF);
+        		key.setAlpha(0.8f);
+        	}
+
+        	private Button addKey(''')
+        p.write_bytes(s.replace('\n', nl).encode())
+
+        # Mode ringan: clock CPU emulasi diturunkan
+        edit(cpp, 'extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootArcade(',
+        '''static int g_eeScalePercent = 100;
+
+        extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_setEeScale(JNIEnv* env, jclass clazz, jint percent)
+        {
+        	g_eeScalePercent = percent;
+        }
+
+        extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootArcade(''')
+        edit(cpp, '		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);\n',
+        '''		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);
+        		g_virtualMachine->SetEeFrequencyScale(g_eeScalePercent, 100);
+        		uint32 samplingRate = Iop::Spu2::CCore::DEFAULT_BASE_SAMPLING_RATE * g_eeScalePercent / 100;
+        		g_virtualMachine->m_iop->m_spu2.GetCore(0)->SetBaseSamplingRate(samplingRate);
+        		g_virtualMachine->m_iop->m_spu2.GetCore(1)->SetBaseSamplingRate(samplingRate);
+        ''')
+        edit(J+'NativeInterop.java', 'public static native void bootArcade(String defPath);',
+             'public static native void bootArcade(String defPath);\n\n\tpublic static native void setEeScale(int percent);')
+        edit(M, '.setItems(names, (d, i) -> VirtualMachineManager.launchGame(this, defs[i].getAbsolutePath(), this::finish))',
+        '''.setItems(names, (d, i) -> new AlertDialog.Builder(this).setTitle("Mode")
+        						.setItems(new String[]{"Normal", "Ringan (75%)", "Paling ringan (50%)"}, (d2, mode) -> {
+        							NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);
+        							VirtualMachineManager.launchGame(this, defs[i].getAbsolutePath(), this::finish);
+        						})
+        						.setOnCancelListener(d2 -> finish())
+        						.show())''')
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
