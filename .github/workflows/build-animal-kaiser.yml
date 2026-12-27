@@ -311,6 +311,82 @@ jobs:
 
         ''' + s[a:]
         p.write_bytes(s.replace('\n', nl).encode())
+
+        # Impor file game lewat pemilih file Android
+        edit(M, '''			new AlertDialog.Builder(this).setTitle("Animal Kaiser")
+        					.setMessage("File game belum ada:\\n" + nand.getPath())
+        					.setPositiveButton("Tutup", (d, w) -> finish())''',
+        '''			new AlertDialog.Builder(this).setTitle("Animal Kaiser")
+        					.setMessage("Pilih file kp012b_k9k8g08u0b.ic31 dari folder game-mu.")
+        					.setPositiveButton("Pilih file", (d, w) -> pickGame())
+        					.setNegativeButton("Keluar", (d, w) -> finish())''')
+        edit(M, '	private void chooseVersion()\n', '''	private static final int PICK_GAME = 0x4B50;
+        	private static final long GAME_SIZE = 1107296256L;
+
+        	private void pickGame()
+        	{
+        		Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        		pick.addCategory(Intent.CATEGORY_OPENABLE);
+        		pick.setType("*/*");
+        		startActivityForResult(pick, PICK_GAME);
+        	}
+
+        	private void importGame(Uri uri)
+        	{
+        		android.app.ProgressDialog progress = android.app.ProgressDialog.show(this, "Animal Kaiser",
+        				"Menyalin file game, jangan tutup aplikasi...", true, false);
+        		new Thread(() -> {
+        			java.io.File dir = new java.io.File(getExternalFilesDir(null), "arcaderoms/akaievo");
+        			java.io.File temp = new java.io.File(dir, "import.tmp");
+        			String error = null;
+        			dir.mkdirs();
+        			try(java.io.InputStream in = getContentResolver().openInputStream(uri);
+        				java.io.OutputStream out = new java.io.FileOutputStream(temp))
+        			{
+        				byte[] buffer = new byte[1 << 20];
+        				int size;
+        				while((size = in.read(buffer)) > 0) out.write(buffer, 0, size);
+        			}
+        			catch(Exception e)
+        			{
+        				error = "Gagal menyalin: " + e.getMessage();
+        			}
+        			if(error == null && temp.length() != GAME_SIZE) error = "Bukan file game yang cocok (ukurannya beda).";
+        			if(error == null && !temp.renameTo(new java.io.File(dir, "kp012b_k9k8g08u0b.ic31"))) error = "Gagal menyimpan file.";
+        			if(error != null) temp.delete();
+        			String message = error;
+        			runOnUiThread(() -> {
+        				progress.dismiss();
+        				if(message == null) chooseVersion();
+        				else new AlertDialog.Builder(this).setTitle("Animal Kaiser").setMessage(message)
+        						.setCancelable(false)
+        						.setPositiveButton("Pilih lagi", (d, w) -> pickGame())
+        						.setNegativeButton("Keluar", (d, w) -> finish())
+        						.show();
+        			});
+        		}).start();
+        	}
+
+        	private void chooseVersion()
+        ''')
+        p = pathlib.Path(M)
+        s = p.read_bytes().decode()
+        nl = '\r\n' if '\r\n' in s else '\n'
+        s = s.replace('\r\n', '\n')
+        branch = '''		if(requestCode == PICK_GAME)
+        		{
+        			if(resultCode == RESULT_OK && data != null) importGame(data.getData());
+        			else finish();
+        			return;
+        		}
+        '''
+        if 'void onActivityResult(' in s:
+            i = s.index('{\n', s.index('void onActivityResult(')) + 2
+            s = s[:i] + branch + s[i:]
+        else:
+            i = s.index('	private static final int PICK_GAME')
+            s = s[:i] + '	@Override\n	protected void onActivityResult(int requestCode, int resultCode, Intent data)\n	{\n' + branch + '		super.onActivityResult(requestCode, resultCode, data);\n	}\n\n' + s[i:]
+        p.write_bytes(s.replace('\n', nl).encode())
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
