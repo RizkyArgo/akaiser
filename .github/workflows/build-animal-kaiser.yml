@@ -471,41 +471,153 @@ jobs:
         extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootArcade(''')
         edit(cpp, '		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);\n',
         '''		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);
-        		g_virtualMachine->SetEeFrequencyScale(g_eeScalePercent / 25, 4);
+        		if(g_eeScalePercent == 35)
+        			g_virtualMachine->SetEeFrequencyScale(7, 20);
+        		else
+        			g_virtualMachine->SetEeFrequencyScale(g_eeScalePercent / 25, 4);
         ''')
         edit(J+'NativeInterop.java', 'public static native void bootArcade(String defPath);',
              'public static native void bootArcade(String defPath);\n\n\tpublic static native void setEeScale(int percent);')
         edit(M, '.setItems(names, (d, i) -> VirtualMachineManager.launchGame(this, defs[i].getAbsolutePath(), this::finish))',
         '''.setItems(names, (d, i) -> new AlertDialog.Builder(this).setTitle("Mode")
-        						.setItems(new String[]{"Normal", "Ringan (75%)", "Paling ringan (50%)"}, (d2, mode) -> {
-        							NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);
+        						.setItems(new String[]{"Normal", "Ringan (75%)", "Paling ringan (50%)", "Super ringan (35%)"}, (d2, mode) -> {
+        							NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : mode == 2 ? 50 : 35);
         							VirtualMachineManager.launchGame(this, defs[i].getAbsolutePath(), this::finish);
         						})
         						.setOnCancelListener(d2 -> finish())
         						.show())''')
 
-        # Mode tes tanpa grafik (untuk mengukur beban CPU)
-        edit(cpp, 'static int g_eeScalePercent = 100;\n', '''static int g_eeScalePercent = 100;
-        static bool g_noGraphics = false;
+        # Bingkai kabinet arcade (desain sendiri) dan tombol bergaya mesin
+        pathlib.Path(J+'BezelView.java').write_text(r'''package com.virtualapplications.play;
 
-        extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_setNoGraphics(JNIEnv* env, jclass clazz, jboolean enabled)
+        import android.content.Context;
+        import android.graphics.*;
+        import android.view.View;
+
+        public class BezelView extends View
         {
-        	g_noGraphics = (enabled == JNI_TRUE);
+        	private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        	public BezelView(Context context) { super(context); }
+
+        	@Override
+        	protected void onDraw(Canvas canvas)
+        	{
+        		float w = getWidth(), h = getHeight();
+        		float side = (w - h * 4f / 3f) / 2f;
+        		if(side <= 0) return;
+        		panel(canvas, 0, side, h, false);
+        		panel(canvas, w - side, side, h, true);
+        	}
+
+        	private void panel(Canvas c, float x, float width, float h, boolean mirror)
+        	{
+        		c.save();
+        		c.translate(x, 0);
+        		if(mirror) { c.translate(width, 0); c.scale(-1, 1); }
+        		c.clipRect(0, 0, width, h);
+        		fill(0xFF1668B8, 0xFF06244A, h);
+        		c.drawRect(0, 0, width, h, paint);
+        		paint.setShader(null);
+
+        		int[] colors = {0xFFD63A12, 0xFFFF8A00, 0xFFFFD21F};
+        		for(int i = 0; i < colors.length; i++)
+        		{
+        			float reach = width * (0.42f - i * 0.12f);
+        			Path flame = new Path();
+        			flame.moveTo(0, h);
+        			flame.lineTo(0, h * (0.22f + i * 0.14f));
+        			for(int k = 0; k < 4; k++)
+        			{
+        				float y = h * (0.34f + i * 0.10f) + k * h * 0.15f;
+        				flame.quadTo(reach * 0.3f, y, reach, y - h * 0.09f);
+        				flame.quadTo(reach * 0.45f, y + h * 0.04f, reach * 0.25f, y + h * 0.08f);
+        			}
+        			flame.lineTo(reach * 0.6f, h);
+        			flame.close();
+        			paint.setColor(colors[i]);
+        			c.drawPath(flame, paint);
+        		}
+
+        		// papan tombol
+        		paint.setColor(0xFF2F8FE0);
+        		c.drawRoundRect(new RectF(-30, h * 0.70f, width - 8, h + 30), 36, 36, paint);
+        		paint.setColor(0xFF9FD0FF);
+        		c.drawRect(0, h * 0.70f, width - 8, h * 0.70f + 6, paint);
+
+        		// pinggiran krom di sebelah layar
+        		paint.setShader(new LinearGradient(width - 14, 0, width, 0,
+        				new int[]{0xFF6E7884, 0xFFF4F7FA, 0xFF59626D}, null, Shader.TileMode.CLAMP));
+        		c.drawRect(width - 14, 0, width, h, paint);
+        		paint.setShader(null);
+        		c.restore();
+        	}
+
+        	private void fill(int top, int bottom, float h)
+        	{
+        		paint.setShader(new LinearGradient(0, 0, 0, h, top, bottom, Shader.TileMode.CLAMP));
+        	}
         }
         ''')
-        edit(cpp, '		switch(gsHandlerId)\n		{\n		default:',
-        '''		if(g_noGraphics)
-        		{
-        			g_virtualMachine->CreateGSHandler(CGSH_Null::GetFactoryFunction());
-        		}
-        		else switch(gsHandlerId)
-        		{
-        		default:''')
-        edit(J+'NativeInterop.java', 'public static native void setEeScale(int percent);',
-             'public static native void setEeScale(int percent);\n\n\tpublic static native void setNoGraphics(boolean enabled);')
-        edit(M, '"Ringan (75%)", "Paling ringan (50%)"}', '"Ringan (75%)", "Paling ringan (50%)", "TES tanpa grafik (layar hitam)"}')
-        edit(M, 'NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);',
-             'NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);\n							NativeInterop.setNoGraphics(mode == 3);')
+
+        edit(E, '	private void round(Button key, int color)\n	{', '''	private void round(Button key, int color)
+        	{
+        		float dp = getResources().getDisplayMetrics().density;
+        		android.graphics.drawable.StateListDrawable states = new android.graphics.drawable.StateListDrawable();
+        		states.addState(new int[]{android.R.attr.state_pressed}, cap(color, (int)(11 * dp), dp));
+        		states.addState(new int[]{}, cap(color, (int)(7 * dp), dp));
+        		key.setBackground(states);
+        		key.setStateListAnimator(null);
+        		key.setTextColor(0xCCFFFFFF);
+        		key.setAlpha(1f);
+        	}
+
+        	private android.graphics.drawable.Drawable cap(int color, int inset, float dp)
+        	{
+        		android.graphics.drawable.GradientDrawable ring = new android.graphics.drawable.GradientDrawable(
+        				android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFFF5F7FA, 0xFF5A636E});
+        		ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        		android.graphics.drawable.GradientDrawable top = new android.graphics.drawable.GradientDrawable(
+        				android.graphics.drawable.GradientDrawable.Orientation.TL_BR, new int[]{0xFFFFFFFF, color, color});
+        		top.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        		top.setStroke((int)(2 * dp), 0xFF202428);
+        		android.graphics.drawable.LayerDrawable layers = new android.graphics.drawable.LayerDrawable(
+        				new android.graphics.drawable.Drawable[]{ring, top});
+        		layers.setLayerInset(1, inset, inset, inset, inset);
+        		return layers;
+        	}
+
+        	private void roundUnused(Button key, int color)
+        	{''')
+
+        # susun ulang: tombol servis mendatar di kanan atas, slot kartu di kanan tengah
+        for old, new in (('Gravity.TOP | Gravity.RIGHT, 8, 8),', 'Gravity.TOP | Gravity.RIGHT, 152, 8),'),
+                         ('Gravity.TOP | Gravity.RIGHT, 8, 80),', 'Gravity.TOP | Gravity.RIGHT, 80, 8),'),
+                         ('Gravity.TOP | Gravity.RIGHT, 8, 152)};', 'Gravity.TOP | Gravity.RIGHT, 8, 8)};')):
+            edit(E, old, new)
+
+        p = pathlib.Path(E)
+        s = p.read_bytes().decode()
+        nl = '\r\n' if '\r\n' in s else '\n'
+        s = s.replace('\r\n', '\n')
+        a = s.index('		addContentView(pad, ')
+        b = s.index(';\n', a) + 2
+        s = s[:b] + '''		pad.addView(new BezelView(this), 0);
+        		android.graphics.drawable.GradientDrawable slot = new android.graphics.drawable.GradientDrawable(
+        				android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, new int[]{0xFFE9EDF2, 0xFF7C8591});
+        		slot.setCornerRadius(10 * scale);
+        		slot.setStroke((int)(3 * scale), 0xFF1B1E22);
+        		cardButton.setText("\\u25AC\\u25AC\\u25AC\\nMASUKKAN KARTU");
+        		cardButton.setTextColor(0xFF1B1E22);
+        		cardButton.setAlpha(1f);
+        		cardButton.setBackground(slot);
+        		android.widget.FrameLayout.LayoutParams slotParams = new android.widget.FrameLayout.LayoutParams(
+        				(int)(140 * scale), (int)(72 * scale), Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        		slotParams.setMargins(0, 0, (int)(16 * scale), 0);
+        		cardButton.setLayoutParams(slotParams);
+        		cardButton.bringToFront();
+        ''' + s[b:]
+        p.write_bytes(s.replace('\n', nl).encode())
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
