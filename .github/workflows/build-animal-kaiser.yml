@@ -64,10 +64,141 @@ jobs:
         			VirtualMachineManager.launchGame(this, arcadeDef.getAbsolutePath(), null);
         		}
         		if(intent.getAction() != null && intent.getAction().equals(Intent.ACTION_VIEW))''')
+
+        # Scanner kartu di dalam aplikasi
+        pathlib.Path(J+'CardScanner.java').write_text(r'''package com.virtualapplications.play;
+
+        import android.app.*;
+        import android.content.*;
+        import android.text.InputType;
+        import android.widget.*;
+        import com.google.zxing.integration.android.IntentIntegrator;
+        import com.google.zxing.integration.android.IntentResult;
+        import java.io.*;
+        import java.net.Socket;
+        import java.util.*;
+
+        public class CardScanner
+        {
+        	private static SharedPreferences cards(Activity a)
+        	{
+        		return a.getSharedPreferences("cards", Context.MODE_PRIVATE);
+        	}
+
+        	public static void show(Activity a)
+        	{
+        		new AlertDialog.Builder(a).setTitle("Kartu")
+        			.setItems(new String[]{"Kartu tersimpan", "Scan pakai kamera", "Ketik kode"}, (d, i) -> {
+        				if(i == 0) saved(a);
+        				else if(i == 1) new IntentIntegrator(a).setPrompt("Arahkan ke barcode kartu").setBeepEnabled(true).initiateScan();
+        				else ask(a, "Kode kartu (8 karakter)", code -> use(a, code));
+        			}).show();
+        	}
+
+        	public static boolean onResult(Activity a, int requestCode, int resultCode, Intent data)
+        	{
+        		IntentResult result = IntentIntegrator.parseActivityResult(requestCode, resultCode, data);
+        		if(result == null) return false;
+        		if(result.getContents() != null) use(a, result.getContents());
+        		return true;
+        	}
+
+        	private interface Input { void done(String text); }
+
+        	private static void ask(Activity a, String title, Input input)
+        	{
+        		EditText edit = new EditText(a);
+        		edit.setInputType(InputType.TYPE_CLASS_TEXT);
+        		new AlertDialog.Builder(a).setTitle(title).setView(edit)
+        			.setPositiveButton("OK", (d, w) -> input.done(edit.getText().toString().trim()))
+        			.setNegativeButton("Batal", null).show();
+        	}
+
+        	private static void saved(Activity a)
+        	{
+        		Map<String, String> list = new TreeMap<>();
+        		File file = new File(a.getExternalFilesDir(null), "arcaderoms/cards.txt");
+        		try(BufferedReader reader = new BufferedReader(new FileReader(file)))
+        		{
+        			String line;
+        			while((line = reader.readLine()) != null)
+        			{
+        				String[] part = line.split("=", 2);
+        				if(part.length == 2) list.put(part[0].trim(), part[1].trim());
+        			}
+        		}
+        		catch(IOException ignored) {}
+        		for(Map.Entry<String, ?> e : cards(a).getAll().entrySet()) list.put(e.getKey(), (String)e.getValue());
+        		if(list.isEmpty())
+        		{
+        			Toast.makeText(a, "Belum ada kartu tersimpan", Toast.LENGTH_SHORT).show();
+        			return;
+        		}
+        		String[] names = list.keySet().toArray(new String[0]);
+        		new AlertDialog.Builder(a).setTitle("Pilih kartu")
+        			.setItems(names, (d, i) -> send(a, list.get(names[i]))).show();
+        	}
+
+        	private static void use(Activity a, String code)
+        	{
+        		if(code.length() != 8)
+        		{
+        			Toast.makeText(a, "Kode harus 8 karakter, terbaca: " + code, Toast.LENGTH_LONG).show();
+        			return;
+        		}
+        		send(a, code);
+        		ask(a, "Simpan kartu ini? Isi nama", name -> {
+        			if(!name.isEmpty()) cards(a).edit().putString(name, code).apply();
+        		});
+        	}
+
+        	private static void send(Activity a, String code)
+        	{
+        		new Thread(() -> {
+        			String message = "Kartu dikirim";
+        			try(Socket socket = new Socket("127.0.0.1", 9876))
+        			{
+        				String request = "POST /sys147/barcode HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: "
+        					+ code.length() + "\r\nConnection: close\r\n\r\n" + code;
+        				socket.getOutputStream().write(request.getBytes("US-ASCII"));
+        				socket.getOutputStream().flush();
+        				socket.setSoTimeout(1000);
+        				try { socket.getInputStream().read(); } catch(IOException ignored) {}
+        			}
+        			catch(IOException e)
+        			{
+        				message = "Gagal kirim kartu: " + e.getMessage();
+        			}
+        			String text = message;
+        			a.runOnUiThread(() -> Toast.makeText(a, text, Toast.LENGTH_SHORT).show());
+        		}).start();
+        	}
+        }
+        ''')
+        E = J+'EmulatorActivity.java'
+        edit(E, '		updateOnScreenWidgets();\n	}\n\n	@Override\n	public void onAttachedToWindow()',
+        '''		updateOnScreenWidgets();
+
+        		Button cardButton = new Button(this);
+        		cardButton.setText("KARTU");
+        		cardButton.setAlpha(0.6f);
+        		cardButton.setFocusable(false);
+        		cardButton.setOnClickListener(v -> CardScanner.show(this));
+        		android.widget.FrameLayout.LayoutParams params = new android.widget.FrameLayout.LayoutParams(
+        				ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        		addContentView(cardButton, params);
+        	}
+
+        	@Override
+        	public void onAttachedToWindow()''')
+        edit(E, '		if(requestCode == _settingsIntentRequestCode)',
+        '		if(CardScanner.onResult(this, requestCode, resultCode, data)) return;\n		if(requestCode == _settingsIntentRequestCode)')
+        edit('build_android/build.gradle', "		api 'commons-io:commons-io:2.13.0'\n",
+        "		api 'commons-io:commons-io:2.13.0'\n		implementation 'com.journeyapps:zxing-android-embedded:4.3.0'\n")
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
-      run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;25.2.9519653" "cmake;3.31.1"
+      run: $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;29.0.14206865" "cmake;3.31.1"
     - name: Build APK
       working-directory: play/build_android
       run: |
