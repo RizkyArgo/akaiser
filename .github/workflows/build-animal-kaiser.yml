@@ -471,7 +471,7 @@ jobs:
         extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_bootArcade(''')
         edit(cpp, '		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);\n',
         '''		ArcadeUtils::BootArcadeMachine(g_virtualMachine, defPath);
-        		g_virtualMachine->SetEeFrequencyScale(g_eeScalePercent, 100);
+        		g_virtualMachine->SetEeFrequencyScale(g_eeScalePercent / 25, 4);
         		uint32 samplingRate = Iop::Spu2::CCore::DEFAULT_BASE_SAMPLING_RATE * g_eeScalePercent / 100;
         		g_virtualMachine->m_iop->m_spu2.GetCore(0)->SetBaseSamplingRate(samplingRate);
         		g_virtualMachine->m_iop->m_spu2.GetCore(1)->SetBaseSamplingRate(samplingRate);
