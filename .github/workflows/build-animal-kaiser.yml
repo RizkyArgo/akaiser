@@ -483,6 +483,29 @@ jobs:
         						})
         						.setOnCancelListener(d2 -> finish())
         						.show())''')
+
+        # Mode tes tanpa grafik (untuk mengukur beban CPU)
+        edit(cpp, 'static int g_eeScalePercent = 100;\n', '''static int g_eeScalePercent = 100;
+        static bool g_noGraphics = false;
+
+        extern "C" JNIEXPORT void JNICALL Java_com_virtualapplications_play_NativeInterop_setNoGraphics(JNIEnv* env, jclass clazz, jboolean enabled)
+        {
+        	g_noGraphics = (enabled == JNI_TRUE);
+        }
+        ''')
+        edit(cpp, '		switch(gsHandlerId)\n		{\n		default:',
+        '''		if(g_noGraphics)
+        		{
+        			g_virtualMachine->CreateGSHandler(CGSH_Null::GetFactoryFunction());
+        		}
+        		else switch(gsHandlerId)
+        		{
+        		default:''')
+        edit(J+'NativeInterop.java', 'public static native void setEeScale(int percent);',
+             'public static native void setEeScale(int percent);\n\n\tpublic static native void setNoGraphics(boolean enabled);')
+        edit(M, '"Ringan (75%)", "Paling ringan (50%)"}', '"Ringan (75%)", "Paling ringan (50%)", "TES tanpa grafik (layar hitam)"}')
+        edit(M, 'NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);',
+             'NativeInterop.setEeScale(mode == 0 ? 100 : mode == 1 ? 75 : 50);\n							NativeInterop.setNoGraphics(mode == 3);')
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
