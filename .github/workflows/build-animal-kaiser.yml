@@ -618,6 +618,22 @@ jobs:
         		cardButton.bringToFront();
         ''' + s[b:]
         p.write_bytes(s.replace('\n', nl).encode())
+
+        # Taruh tombol dan bingkai di bawah menu samping, bukan menutupinya
+        p = pathlib.Path(E)
+        s = p.read_bytes().decode()
+        nl = '\r\n' if '\r\n' in s else '\n'
+        s = s.replace('\r\n', '\n')
+        screen = '((ViewGroup)findViewById(R.id.emulator_view).getParent()).addView('
+        assert s.count('addContentView(cardButton') == 1 and s.count('addContentView(pad,') == 1
+        s = s.replace('addContentView(cardButton', screen + 'cardButton').replace('addContentView(pad,', screen + 'pad,')
+        assert s.count('cardButton.bringToFront();') == 1
+        s = s.replace('cardButton.bringToFront();', 'cardButton.bringToFront();\n		findViewById(R.id.emulator_fps).bringToFront();')
+        for old, new in (('Gravity.TOP | Gravity.LEFT, 8, 8);', 'Gravity.TOP | Gravity.LEFT, 8, 40);'),
+                         ('menuParams.setMargins((int)(8 * scale), (int)(80 * scale), 0, 0);', 'menuParams.setMargins((int)(8 * scale), (int)(112 * scale), 0, 0);')):
+            assert s.count(old) == 1, old
+            s = s.replace(old, new)
+        p.write_bytes(s.replace('\n', nl).encode())
         PY
         python3 patch.py
     - name: Pasang NDK dan CMake
